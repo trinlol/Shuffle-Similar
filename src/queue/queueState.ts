@@ -34,12 +34,20 @@ const toEntry = (track: unknown): QueueEntry | null => {
   const record = track as {
     uri?: unknown
     provider?: unknown
-    contextTrack?: { uri?: unknown; metadata?: { provider?: unknown } }
+    metadata?: { provider?: unknown; is_queued?: unknown }
+    contextTrack?: { uri?: unknown; metadata?: { provider?: unknown; is_queued?: unknown } }
   }
   const uri = record.uri ?? record.contextTrack?.uri
   if (typeof uri !== "string" || uri === DELIMITER) return null
-  const provider = record.provider ?? record.contextTrack?.metadata?.provider
-  return { uri, provider: typeof provider === "string" ? provider : null }
+  const rawProvider =
+    record.provider ?? record.metadata?.provider ?? record.contextTrack?.metadata?.provider
+  const isQueued =
+    record.metadata?.is_queued === "true" ||
+    record.metadata?.is_queued === true ||
+    record.contextTrack?.metadata?.is_queued === "true" ||
+    record.contextTrack?.metadata?.is_queued === true
+  const provider = typeof rawProvider === "string" ? rawProvider : isQueued ? "queue" : null
+  return { uri, provider }
 }
 
 const toEntries = (tracks: unknown): QueueEntry[] =>

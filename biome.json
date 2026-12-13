@@ -13,6 +13,7 @@
       "!shuffle-similar.js",
       "!theme",
       "!.agents",
+      "!spotify-rs",
       "!assets",
       "!types",
       "!package-lock.json"

@@ -114,4 +114,43 @@ describe("queueState", () => {
     expect(internal.entries.map((entry) => entry.uri)).toEqual(uris("q", "ctx"))
     expect(readQueueSnapshot().source).toBe("public")
   })
+
+  it("recognizes is_queued metadata on internal queued entries when provider is absent", () => {
+    vi.stubGlobal("Spicetify", {
+      Queue: { nextTracks: [] },
+      Platform: {
+        PlayerAPI: {
+          _queue: {
+            _queueState: {
+              queued: [
+                {
+                  contextTrack: {
+                    uri: "spotify:track:q-no-provider",
+                    metadata: { is_queued: "true" },
+                  },
+                },
+              ],
+              nextUp: [{ contextTrack: { uri: "spotify:track:ctx" }, provider: "context" }],
+            },
+          },
+        },
+      },
+    })
+
+    const internal = readInternalQueueSnapshot()
+    expect(queuedUris(internal)).toEqual(["spotify:track:q-no-provider"])
+  })
+
+  it("recognizes is_queued metadata as queued even when provider is absent", () => {
+    vi.stubGlobal("Spicetify", {
+      Queue: {
+        nextTracks: [
+          { contextTrack: { uri: "spotify:track:q-meta", metadata: { is_queued: "true" } } },
+          { contextTrack: { uri: "spotify:track:ctx", metadata: { provider: "context" } } },
+        ],
+      },
+    })
+
+    expect(queuedUris(readQueueSnapshot())).toEqual(["spotify:track:q-meta"])
+  })
 })

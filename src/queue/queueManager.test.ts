@@ -3,7 +3,9 @@ import { createFakeSpotify } from "../test/fakeSpotify"
 import {
   appendTracksToQueue,
   getConfirmedQueueOwnership,
+  playSeedAndQueue,
   playTrack,
+  QUEUE_TIMING,
   queuePrefixMatches,
   queueSnapshotMatchesRequested,
   replaceQueue,
@@ -417,6 +419,106 @@ describe("queuePrefixMatches", () => {
     ).rejects.toThrow("install failed")
     expect(nextTracks).toEqual([{ uri: "spotify:track:old" }])
     expect(clearQueue).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not re-queue context tracks when rolling back a failed takeover", async () => {
+    const nextTracks: Array<{ uri: string; provider: string }> = [
+      { uri: "spotify:track:queued-old", provider: "queue" },
+      { uri: "spotify:track:ctx-1", provider: "context" },
+      { uri: "spotify:track:ctx-2", provider: "context" },
+    ]
+    const clearQueue = vi.fn(async () => {
+      for (let i = nextTracks.length - 1; i >= 0; i -= 1) {
+        if (nextTracks[i].provider === "queue") nextTracks.splice(i, 1)
+      }
+    })
+    const addToQueue = vi.fn(async (items: Array<{ uri: string }>) => {
+      if (items.some(({ uri }) => uri === "spotify:track:new")) throw new Error("install failed")
+      nextTracks.unshift(...items.map((item) => ({ ...item, provider: "queue" })))
+    })
+
+    vi.stubGlobal("Spicetify", {
+      Queue: { nextTracks },
+      Player: {
+        data: { item: { uri: "spotify:track:current" }, context: { uri: "spotify:album:current" } },
+        getShuffle: () => false,
+      },
+      URI: {
+        Type: {
+          PLAYLIST: "playlist",
+          PLAYLIST_V2: "playlist-v2",
+          ALBUM: "album",
+          ARTIST: "artist",
+        },
+        fromString: (uri: string) => ({ type: uri.split(":")[1] }),
+      },
+      Platform: { PlayerAPI: { clearQueue, addToQueue } },
+    })
+
+    await expect(
+      replaceUpcomingQueueForNewMix(
+        "spotify:track:current",
+        ["spotify:track:new"],
+        "spotify:album:current"
+      )
+    ).rejects.toThrow("install failed")
+
+    expect(addToQueue).toHaveBeenLastCalledWith([{ uri: "spotify:track:queued-old" }])
+  })
+
+  it("playSeedAndQueue waits for playback to settle before queueing even when the seed is already playing", async () => {
+    vi.useFakeTimers()
+    const nextTracks: Array<{ uri: string; provider: string }> = [
+      { uri: "spotify:track:ctx-1", provider: "context" },
+    ]
+    let playbackSettled = false
+    const clearQueue = vi.fn(async () => {
+      for (let i = nextTracks.length - 1; i >= 0; i -= 1) {
+        if (nextTracks[i].provider === "queue") nextTracks.splice(i, 1)
+      }
+    })
+    const addToQueue = vi.fn(async (items: Array<{ uri: string }>) => {
+      if (!playbackSettled) return
+      nextTracks.unshift(...items.map((item) => ({ ...item, provider: "queue" })))
+    })
+    const play = vi.fn(async () => {
+      setTimeout(() => {
+        playbackSettled = true
+      }, 250)
+    })
+
+    vi.stubGlobal("Spicetify", {
+      Queue: { nextTracks },
+      Player: {
+        data: { item: { uri: "spotify:track:seed" }, context: { uri: "spotify:album:seed" } },
+        getShuffle: () => false,
+      },
+      URI: {
+        Type: {
+          PLAYLIST: "playlist",
+          PLAYLIST_V2: "playlist-v2",
+          ALBUM: "album",
+          ARTIST: "artist",
+        },
+        fromString: (uri: string) => ({ type: uri.split(":")[1] }),
+      },
+      Platform: { PlayerAPI: { play, clearQueue, addToQueue } },
+    })
+
+    const pending = playSeedAndQueue(
+      "spotify:track:seed",
+      ["spotify:track:mix-1", "spotify:track:mix-2"],
+      { uri: "spotify:album:seed", url: "context://spotify:album:seed" }
+    )
+    await vi.advanceTimersByTimeAsync(QUEUE_TIMING.afterPlayDelayMs + 500)
+    const commit = await pending
+
+    expect(commit.verified).toBe(true)
+    expect(addToQueue).toHaveBeenCalledTimes(1)
+    expect(nextTracks.slice(0, 2).map((entry) => entry.uri)).toEqual([
+      "spotify:track:mix-1",
+      "spotify:track:mix-2",
+    ])
   })
   it("does not fail a replace when Spotify accepts the clear but the local snapshot never updates", async () => {
     vi.useFakeTimers()

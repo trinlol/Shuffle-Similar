@@ -4,6 +4,16 @@ All notable changes to Shuffle Similar are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed queue takeover no longer re-queues Spotify's context tracks when rolling back: only the listener's manually queued tracks are restored in front of the mix
+- Starting or refreshing a mix from a song that is already playing waits for Spotify's post-play queue initialization before installing the mix queue, preventing races with `clearQueue` / `addToQueue`
+- Queue reads recognize entries flagged `is_queued` by Spotify builds that do not set `provider` on queued tracks
+
+### Changed
+
+- Relaxed queue timing bounds for slower Spotify builds: clear settle 2 s, convergence timeout 2.5 s, post-verification guard 120 ms (all still bounded waits driven by Spotify's `queue_update` event)
+
 ## [2.2.0] - 2026-11-06
 
 ### Added
@@ -36,7 +46,6 @@ All notable changes to Shuffle Similar are documented in this file.
 - A lagging Spotify queue snapshot can no longer turn a successful clear into "Spotify could not replace the upcoming queue"; the clear is retried once and the result is still verified
 - Error and degraded status banners fade after a few seconds instead of staying on screen until restart
 
-
 ## [2.1.2] - 2026-08-31
 
 ### Fixed
@@ -50,7 +59,6 @@ All notable changes to Shuffle Similar are documented in this file.
 - The release banner version now derives from `package.json`, so a rebuilt bundle cannot report a stale version
 - The queue orchestrator no longer imports the DOM-bound playbar layer, making its refill, ownership, and recovery rules unit-testable
 - Added continuous integration running typecheck, tests, and a stale-release-bundle check
-
 
 ## [2.1.1] - 2026-08-16
 
