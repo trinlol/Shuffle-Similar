@@ -21,15 +21,15 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * `waitForQueue`, which resolves on `queue_update` before these limits. */
 export const QUEUE_TIMING = {
   /** Upper bound for a clear to show up in Spotify's local snapshot. */
-  clearSettleMs: 1_000,
+  clearSettleMs: 2_000,
   /** Upper bound for a single PlayerAPI call to resolve. */
   operationTimeoutMs: 5_000,
   /** Re-read after a verified takeover to catch late context injection. */
-  postVerifyGuardMs: 80,
+  postVerifyGuardMs: 120,
   /** Delay before queueing after starting playback. */
   afterPlayDelayMs: 400,
   /** Upper bound for the queue to match a requested mix. */
-  convergenceTimeoutMs: 1_000,
+  convergenceTimeoutMs: 2_500,
   /** Fallback poll interval while waiting for convergence. */
   convergencePollMs: 25,
   /** Poll interval while waiting for the player to reach the seed track. */
@@ -515,12 +515,19 @@ export const replaceUpcomingQueue = async (
 export const replaceUpcomingQueueForNewMix = async (
   currentUri: string,
   upcomingUris: string[],
-  albumUri?: string | null
+  albumUri?: string | null,
+  options: { restorePreviousOnFailure?: boolean } = {}
 ): Promise<QueueCommit> => {
   const tracks = [...new Set(upcomingUris)]
     .filter((uri) => uri.startsWith("spotify:track:"))
     .filter((uri) => uri !== currentUri)
-  const previousUris = getRawUpcomingQueueUris().filter((uri) => uri.startsWith("spotify:track:"))
+  const restorePrevious = options.restorePreviousOnFailure ?? true
+  const previousUris = restorePrevious
+    ? readQueueSnapshot()
+        .entries.filter((entry) => entry.provider === "queue" || entry.provider === null)
+        .map((entry) => entry.uri)
+        .filter(isTrackUri)
+    : []
 
   let lastCommit: QueueCommit = { requestedUris: tracks, actualUris: [], verified: false }
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -575,16 +582,20 @@ export const playSeedAndQueue = async (
   // explicitly chose a song to start from.
   await playTrack(seedUri, playbackContext)
 
-  // Wait for the player to transition to the seed track.
-  // This ensures that Spotify's playback initialization is complete
-  // before we replace the upcoming queue, preventing the queue from being wiped out.
+  // Wait for the player to transition to the seed track, then allow Spotify's
+  // post-play context/queue initialization to settle before mutating the queue.
+  // Without this settle delay, starting playback (especially on a song that is
+  // already playing) can race with `clearQueue` / `addToQueue`.
   let attempts = 0
   while (Spicetify.Player.data?.item?.uri !== seedUri && attempts < 60) {
     await wait(QUEUE_TIMING.seedTransitionPollMs)
     attempts++
   }
+  await wait(QUEUE_TIMING.afterPlayDelayMs)
 
-  return await replaceUpcomingQueueForNewMix(seedUri, upcoming, playbackContext?.uri)
+  return await replaceUpcomingQueueForNewMix(seedUri, upcoming, playbackContext?.uri, {
+    restorePreviousOnFailure: false,
+  })
 }
 
 export const shuffleUpcomingInPlace = async (): Promise<boolean> => {
