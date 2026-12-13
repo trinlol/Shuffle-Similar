@@ -9,3 +9,6 @@ Thumbs.db
 .codex/
 .han/
 theme/
+
+# Native Rust rebuild; lives here but has its own repository
+spotify-rs/
